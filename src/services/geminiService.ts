@@ -1,177 +1,303 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { auth } from '../lib/firebase';
+import type {
+  AnimalFeedingAdvice,
+  CommunityReply,
+  CommunityStory,
+  DashboardStats,
+  DonationEntry,
+  DonationSafety,
+  FoodWasteImpact,
+  GroundingSource,
+  LanguageCode,
+  PaginatedStoriesResult,
+  PickupStatus,
+  PortionCalculation,
+  ProductHealth,
+  ShelterSearchResult,
+  UserLedger,
+} from '../types/hub';
 
-const apiKey = process.env.GEMINI_API_KEY || "";
-const ai = new GoogleGenAI({ apiKey });
-
-export const analyzeFoodWasteImpact = async (foodType: string, quantity: string) => {
-  const model = "gemini-3-flash-preview";
-  const prompt = `Analyze the impact of wasting ${quantity} of ${foodType}. 
-  Provide:
-  1. Estimated number of people it could feed.
-  2. Environmental resources used (water in liters, farming effort/CO2).
-  3. A short emotional message encouraging not to waste food.
-  Return the response in JSON format.`;
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          peopleFed: { type: Type.NUMBER, description: "Number of people this could feed" },
-          waterSaved: { type: Type.STRING, description: "Water used in liters" },
-          environmentalImpact: { type: Type.STRING, description: "Brief description of farming effort/CO2" },
-          emotionalMessage: { type: Type.STRING, description: "Encouraging message" }
-        },
-        required: ["peopleFed", "waterSaved", "environmentalImpact", "emotionalMessage"]
-      }
-    }
-  });
-
-  return JSON.parse(response.text || "{}");
+export type {
+  AnimalFeedingAdvice,
+  CommunityReply,
+  CommunityStory,
+  DashboardStats,
+  DonationEntry,
+  DonationSafety,
+  FoodWasteImpact,
+  GroundingSource,
+  PaginatedStoriesResult,
+  PickupStatus,
+  PortionCalculation,
+  ProductHealth,
+  ShelterSearchResult,
+  UserLedger,
 };
 
-export const analyzeProductHealth = async (productName: string, imageData?: string, location?: string) => {
-  const model = "gemini-3-flash-preview";
-  const parts: any[] = [{ text: `Analyze the health impact of this food product: ${productName}. 
-    Identify if it's healthy, moderately healthy, or unhealthy. 
-    Mention harmful ingredients (sugar, sodium, preservatives). 
-    Explain health effects and suggest 2-3 healthier alternatives. 
-    
-    CRITICAL: Prioritize suggesting healthier alternatives that are commonly found in local markets, neighborhood grocery stores, or typical households (e.g., local grains, seasonal fruits, common pulses) rather than expensive or 'exotic' health foods. 
-    ${location ? `Consider the user's location: ${location} to suggest region-specific local produce.` : ""}
-    
-    Provide a health score from 0 to 100.
-    Return JSON.` }];
+function getActiveLanguage(): LanguageCode {
+  if (typeof window === 'undefined') return 'en';
+  const stored = window.localStorage.getItem('fwh_language');
+  if (stored === 'en' || stored === 'hi' || stored === 'es' || stored === 'fr' || stored === 'ar') {
+    return stored;
+  }
+  return 'en';
+}
 
-  if (imageData) {
-    parts.push({
-      inlineData: {
-        mimeType: "image/jpeg",
-        data: imageData.split(",")[1]
+function formatClientErrorMessage(rawMessage: unknown, status: number): string {
+  if (typeof rawMessage === 'string' && rawMessage.trim()) {
+    const trimmed = rawMessage.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const inner = parsed?.error ?? parsed;
+        const code = Number(inner?.code || status);
+        if (code === 503 || String(inner?.status).toUpperCase() === 'UNAVAILABLE') {
+          return 'The AI service is temporarily busy due to high demand. Please try again in a few seconds.';
+        }
+        if (code === 429) {
+          return 'Too many requests right now. Please wait a moment and try again.';
+        }
+        if (typeof inner?.message === 'string' && inner.message.trim()) {
+          return inner.message.trim();
+        }
+      } catch {
+        // Fallback below
       }
-    });
+    }
+    return trimmed;
   }
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: { parts },
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          productName: { type: Type.STRING },
-          healthStatus: { type: Type.STRING, enum: ["Healthy", "Moderately Healthy", "Unhealthy"] },
-          harmfulIngredients: { type: Type.ARRAY, items: { type: Type.STRING } },
-          healthEffects: { type: Type.STRING },
-          alternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
-          healthScore: { type: Type.NUMBER }
-        },
-        required: ["productName", "healthStatus", "harmfulIngredients", "healthEffects", "alternatives", "healthScore"]
-      }
-    }
+  if (status === 503) {
+    return 'The AI service is temporarily busy due to high demand. Please try again in a few seconds.';
+  }
+  if (status === 429) {
+    return 'Too many requests right now. Please wait a moment and try again.';
+  }
+  return `Request failed (status ${status}). Please try again.`;
+}
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in to continue.');
+  }
+  const token = await user.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+    'X-App-Language': getActiveLanguage(),
+  };
+}
+
+async function requestJSON<T>(
+  url: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  body?: unknown
+): Promise<T> {
+  const headers = await getAuthHeaders();
+  const payload =
+    body !== undefined && typeof body === 'object' && body !== null && url.startsWith('/api/gemini/')
+      ? { language: getActiveLanguage(), ...(body as Record<string, unknown>) }
+      : body;
+
+  const res = await fetch(url, {
+    method,
+    headers,
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   });
 
-  return JSON.parse(response.text || "{}");
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(formatClientErrorMessage(errorData?.error, res.status));
+  }
+
+  return res.json();
+}
+
+export const analyzeFoodWasteImpact = async (
+  foodType: string,
+  quantity: string,
+  saveToLedger: boolean = false
+): Promise<FoodWasteImpact> => {
+  return requestJSON<FoodWasteImpact>('/api/gemini/analyze-impact', 'POST', {
+    foodType,
+    quantity,
+    saveToLedger,
+  });
 };
 
-export const calculatePortions = async (age: number, weight: number, activityLevel: string, location?: string) => {
-  const model = "gemini-3-flash-preview";
-  const prompt = `Calculate daily calorie needs and portion sizes for a ${age} year old person weighing ${weight}kg with ${activityLevel} activity level.
-  Explain how overeating affects health and encourage balanced eating.
-  Also, translate the total calories into a simple "daily intake" description (e.g., "This is roughly equivalent to 3 balanced meals and 2 small snacks").
-  
-  CRITICAL: Prioritize portion suggestions and meal descriptions that use ingredients commonly found in local markets and typical households.
-  ${location ? `Consider the user's location: ${location} for local food availability.` : ""}
-  
-  Make the explanations brief but detailed enough for anyone to understand easily.
-  Return JSON.`;
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          calories: { type: Type.NUMBER },
-          dailyIntakeDescription: { type: Type.STRING, description: "Simple explanation of what these calories look like in terms of meals" },
-          portionSuggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
-          healthAdvice: { type: Type.STRING },
-          encouragement: { type: Type.STRING }
-        },
-        required: ["calories", "dailyIntakeDescription", "portionSuggestions", "healthAdvice", "encouragement"]
-      }
-    }
-  });
-
-  return JSON.parse(response.text || "{}");
+export const saveImpactLogApi = async (input: {
+  foodType: string;
+  quantity: string;
+  peopleFed: number;
+  waterSaved: string;
+  environmentalImpact: string;
+}): Promise<{ stats: DashboardStats }> => {
+  return requestJSON<{ stats: DashboardStats }>('/api/impact-logs', 'POST', input);
 };
 
-export const analyzeDonationSafety = async (foodType: string, quantity: string, condition: string) => {
-  const model = "gemini-3-flash-preview";
-  const prompt = `Analyze if ${quantity} of ${foodType} in ${condition} condition is safe for human donation.
-  Estimate people fed, safety precautions, and if it's suitable for humans.
-  Explain things in a way that is brief but detailed and easy for anyone to understand.
-  Return JSON.`;
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          isSafe: { type: Type.BOOLEAN },
-          peopleFed: { type: Type.NUMBER },
-          precautions: { type: Type.ARRAY, items: { type: Type.STRING } },
-          safetyMessage: { type: Type.STRING }
-        },
-        required: ["isSafe", "peopleFed", "precautions", "safetyMessage"]
-      }
-    }
+export const analyzeProductHealth = async (
+  productName: string,
+  imageData?: string,
+  location?: string
+): Promise<ProductHealth> => {
+  return requestJSON<ProductHealth>('/api/gemini/analyze-health', 'POST', {
+    productName,
+    imageData,
+    location,
   });
-
-  return JSON.parse(response.text || "{}");
 };
 
-export const suggestAnimalFeeding = async (foodType: string) => {
-  const model = "gemini-3-flash-preview";
-  const prompt = `Suggest which animals (cows, dogs, birds, etc.) can safely eat ${foodType} if it's not suitable for human donation. 
-  If the food is dangerous or toxic for ALL animals (like moldy food, chocolate for dogs, etc.), return an empty array for suitableAnimals and provide a strong warning in generalAdvice.
-  Explain precautions for each suitable animal.
-  Make the explanations brief but detailed enough for anyone to understand easily.
-  Return JSON.`;
-
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          suitableAnimals: { 
-            type: Type.ARRAY, 
-            items: { 
-              type: Type.OBJECT,
-              properties: {
-                animal: { type: Type.STRING },
-                precaution: { type: Type.STRING }
-              }
-            } 
-          },
-          generalAdvice: { type: Type.STRING }
-        },
-        required: ["suitableAnimals", "generalAdvice"]
-      }
-    }
+export const calculatePortions = async (
+  age: number,
+  weight: number,
+  activityLevel: string,
+  location?: string
+): Promise<PortionCalculation> => {
+  return requestJSON<PortionCalculation>('/api/gemini/calculate-portions', 'POST', {
+    age,
+    weight,
+    activityLevel,
+    location,
   });
+};
 
-  return JSON.parse(response.text || "{}");
+export const analyzeDonationSafety = async (
+  foodType: string,
+  quantity: string,
+  condition: string
+): Promise<DonationSafety> => {
+  return requestJSON<DonationSafety>('/api/gemini/analyze-donation-safety', 'POST', {
+    foodType,
+    quantity,
+    condition,
+  });
+};
+
+export const suggestAnimalFeeding = async (foodType: string): Promise<AnimalFeedingAdvice> => {
+  return requestJSON<AnimalFeedingAdvice>('/api/gemini/suggest-animal-feeding', 'POST', {
+    foodType,
+  });
+};
+
+export const searchNearbyShelters = async (
+  location: string,
+  category: 'human' | 'animal',
+  foodType?: string
+): Promise<ShelterSearchResult> => {
+  return requestJSON<ShelterSearchResult>('/api/gemini/search-shelters', 'POST', {
+    location,
+    category,
+    foodType,
+  });
+};
+
+export const fetchUserLedger = async (options?: {
+  limit?: number;
+  impactOffset?: number;
+  donationOffset?: number;
+}): Promise<UserLedger> => {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set('limit', String(options.limit));
+  if (options?.impactOffset) params.set('impactOffset', String(options.impactOffset));
+  if (options?.donationOffset) params.set('donationOffset', String(options.donationOffset));
+  const qs = params.toString();
+  return requestJSON<UserLedger>(`/api/ledger${qs ? `?${qs}` : ''}`, 'GET');
+};
+
+export const deleteImpactLogApi = async (
+  id: number
+): Promise<{ deleted: boolean; stats: DashboardStats }> => {
+  return requestJSON<{ deleted: boolean; stats: DashboardStats }>(`/api/impact-logs/${id}`, 'DELETE');
+};
+
+export const deleteDonationApi = async (
+  id: number
+): Promise<{ deleted: boolean; stats: DashboardStats }> => {
+  return requestJSON<{ deleted: boolean; stats: DashboardStats }>(`/api/donations/${id}`, 'DELETE');
+};
+
+export const fetchCommunityStories = async (options?: {
+  limit?: number;
+  offset?: number;
+}): Promise<PaginatedStoriesResult> => {
+  const params = new URLSearchParams();
+  if (options?.limit) params.set('limit', String(options.limit));
+  if (options?.offset) params.set('offset', String(options.offset));
+  const qs = params.toString();
+  return requestJSON<PaginatedStoriesResult>(`/api/stories${qs ? `?${qs}` : ''}`, 'GET');
+};
+
+export const publishCommunityStory = async (input: {
+  content: string;
+  type: string;
+  impact: string;
+  location: string;
+}): Promise<CommunityStory> => {
+  const data = await requestJSON<{ story: CommunityStory }>('/api/stories', 'POST', input);
+  return data.story;
+};
+
+export const deleteCommunityStoryApi = async (storyId: number): Promise<{ deleted: boolean }> => {
+  return requestJSON<{ deleted: boolean }>(`/api/stories/${storyId}`, 'DELETE');
+};
+
+export const toggleStoryLikeApi = async (
+  storyId: number
+): Promise<{ likedByMe: boolean; likes: number }> => {
+  return requestJSON<{ likedByMe: boolean; likes: number }>(`/api/stories/${storyId}/like`, 'POST', {});
+};
+
+export const postStoryReplyApi = async (
+  storyId: number,
+  content: string
+): Promise<CommunityReply> => {
+  const data = await requestJSON<{ reply: CommunityReply }>(
+    `/api/stories/${storyId}/replies`,
+    'POST',
+    { content }
+  );
+  return data.reply;
+};
+
+export const deleteStoryReplyApi = async (
+  storyId: number,
+  replyId: number
+): Promise<{ deleted: boolean }> => {
+  return requestJSON<{ deleted: boolean }>(`/api/stories/${storyId}/replies/${replyId}`, 'DELETE');
+};
+
+export const recordDonationApi = async (input: {
+  category: 'human' | 'animal';
+  foodType: string;
+  quantity: string;
+  condition?: string;
+  location?: string;
+  peopleFed?: number;
+  pickupRequested?: boolean;
+  pickupWindow?: string;
+  assignedShelter?: string;
+  linkedImpactLogId?: number;
+  deduplicateImpact?: boolean;
+}): Promise<{ donation: DonationEntry; stats: DashboardStats }> => {
+  return requestJSON<{ donation: DonationEntry; stats: DashboardStats }>('/api/donations', 'POST', input);
+};
+
+export const updateDonationPickupApi = async (
+  id: number,
+  updates: {
+    pickupStatus: 'pending' | 'scheduled' | 'completed';
+    pickupWindow?: string | null;
+    assignedShelter?: string | null;
+  }
+): Promise<{ donation: DonationEntry; stats: DashboardStats }> => {
+  return requestJSON<{ donation: DonationEntry; stats: DashboardStats }>(
+    `/api/donations/${id}/pickup`,
+    'PATCH',
+    updates
+  );
+};
+
+export const deleteAccountApi = async (): Promise<{ deleted: boolean }> => {
+  return requestJSON<{ deleted: boolean }>('/api/account', 'DELETE');
 };

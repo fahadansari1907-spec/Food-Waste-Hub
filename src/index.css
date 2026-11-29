@@ -1,1 +1,104 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+/* Formal metallic & gradient button finishes (buttons only, keeping canvas neutral) */
+.btn-primary-gradient {
+  background-image: linear-gradient(135deg, #059669 0%, #0d9488 52%, #047857 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 1px 2px rgba(6, 78, 59, 0.18);
+  color: #ffffff;
+  transition: filter 160ms ease, transform 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-primary-gradient:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 4px 10px rgba(5, 150, 105, 0.22);
+}
+
+.btn-primary-gradient:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.btn-metallic {
+  background-image: linear-gradient(180deg, #ffffff 0%, #f1f5f9 55%, #e2e8f0 100%);
+  border: 1px solid #cbd5e1;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.06);
+  color: #1e293b;
+  transition: filter 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-metallic:hover:not(:disabled) {
+  filter: brightness(0.98);
+  border-color: #94a3b8;
+}
+
+.dark .btn-metallic {
+  background-image: linear-gradient(180deg, #334155 0%, #1e293b 58%, #0f172a 100%);
+  border: 1px solid #475569;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.4);
+  color: #f1f5f9;
+}
+
+.dark .btn-metallic:hover:not(:disabled) {
+  filter: brightness(1.08);
+  border-color: #64748b;
+}
+
+.btn-gold-metallic {
+  background-image: linear-gradient(135deg, #d97706 0%, #b45309 55%, #92400e 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(254, 243, 199, 0.35),
+    0 1px 3px rgba(146, 64, 14, 0.25);
+  color: #ffffff;
+  transition: filter 160ms ease, box-shadow 160ms ease;
+}
+
+.btn-gold-metallic:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.btn-danger-gradient {
+  background-image: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 2px rgba(127, 29, 29, 0.25);
+  color: #ffffff;
+  transition: filter 160ms ease;
+}
+
+.btn-danger-gradient:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
